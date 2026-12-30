@@ -1,0 +1,73 @@
+.gitignore
+  s_51f1732c23832a::t_e950e4e55a51b4 1-15
+CONTRIBUTING.md
+  s_51f1732c23832a::t_94c2e3f55d0da2 1-23
+LICENSE
+  s_51f1732c23832a::t_cd3f4dd8a6b8e7 1-21
+MANIFEST.in
+  s_51f1732c23832a::t_a9adc82aca0081 1-2
+README.ko.md
+  s_51f1732c23832a::t_8cb8c4907a71aa 1-42
+README.md
+  s_51f1732c23832a::t_515dd91d2acf3f 1-94
+examples/hub.example.json
+  s_51f1732c23832a::t_9a02fb6858d9e4 1-4
+examples/node.example.json
+  s_51f1732c23832a::t_d4493ea5d3b28f 1-11
+kvmfollow/__init__.py
+  s_51f1732c23832a::t_9b2d5f5191198b 1
+kvmfollow/__main__.py
+  s_51f1732c23832a::t_7adf19435cf2f5 1-4
+kvmfollow/cli.py
+  s_51f1732c23832a::t_0c9eca538d0ce2 1-114
+kvmfollow/clipboard/__init__.py
+  s_51f1732c23832a::t_f24e7cbe142a85 1-15
+kvmfollow/clipboard/base.py
+  s_51f1732c23832a::t_96841cc51070d8 1-101
+kvmfollow/clipboard/linux.py
+  s_51f1732c23832a::t_94a596a1672370 1-167
+kvmfollow/clipboard/macos.py
+  s_51f1732c23832a::t_a6b26d558e1059 1-139
+kvmfollow/clipboard/windows.py
+  s_51f1732c23832a::t_a97386a4274b70 1-168
+kvmfollow/config.py
+  s_51f1732c23832a::t_b681b178185313 1-68
+kvmfollow/devices.py
+  s_51f1732c23832a::t_be653bd91f8c11 1-470
+kvmfollow/follow.py
+  s_51f1732c23832a::t_6bb567a0408ce1 1-157
+kvmfollow/hidpp.py
+  s_51f1732c23832a::t_4489c80aae3d3e 1-54
+kvmfollow/hub.py
+  s_51f1732c23832a::t_24936267b85d91 1-157
+kvmfollow/network.py
+  s_51f1732c23832a::t_b41832ed503205 1-100
+kvmfollow/node.py
+  s_51f1732c23832a::t_c1f10094653205 1-137
+pyproject.toml
+  s_51f1732c23832a::t_aa6dc984bf49bc 1-30
+tests/test_clipboard.py
+  s_51f1732c23832a::t_37f22b13fe9092 1-20
+tests/test_config.py
+  s_51f1732c23832a::t_75e05dc006e476 1-30
+tests/test_follow.py
+  s_51f1732c23832a::t_ce5b430829f05a 1-87
+tests/test_hub.py
+  s_51f1732c23832a::t_8a7d43eb061df2 1-75
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.19",
+  "base_commit_sha": "128958e178af793b07953bf89e37ecf1ce4cd74e",
+  "prompts": {},
+  "sessions": {
+    "s_51f1732c23832a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6ce-84a3-7822-a4e0-93ed0e703887",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "64etuor <130260521+64etuor@users.noreply.github.com>"
+    }
+  }
+}
