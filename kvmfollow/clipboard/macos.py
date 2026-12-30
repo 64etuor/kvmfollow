@@ -1,0 +1,139 @@
+"""Native NSPasteboard adapter."""
+
+import logging
+
+from .base import PolledClipboard
+
+log = logging.getLogger(__name__)
+
+
+class MacClipboard(PolledClipboard):
+    """NSPasteboard through the Objective-C runtime (ctypes; no PyObjC needed)."""
+
+    TEXT = b"public.utf8-plain-text"
+    PNG = b"public.png"
+    TIFF = b"public.tiff"  # what most macOS apps put on the pasteboard for images
+    CONCEALED = b"org.nspasteboard.ConcealedType"  # set by password managers
+    PNG_FILE_TYPE = 4  # NSBitmapImageFileTypePNG
+
+    def __init__(self):
+        super().__init__()
+        import ctypes
+        import ctypes.util
+
+        self.c = ctypes
+        self.objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        ctypes.cdll.LoadLibrary(ctypes.util.find_library("AppKit"))
+        self.objc.objc_getClass.restype = self.objc.sel_registerName.restype = ctypes.c_void_p
+        self.objc.objc_getClass.argtypes = self.objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        self.msg_send = ctypes.cast(self.objc.objc_msgSend, ctypes.c_void_p).value
+
+    def _send(self, restype, receiver, selector, *args):
+        """objc_msgSend with a prototype per call; `args` are (ctype, value) pairs."""
+        prototype = self.c.CFUNCTYPE(restype, self.c.c_void_p, self.c.c_void_p, *[t for t, _ in args])
+        return prototype(self.msg_send)(receiver, self.objc.sel_registerName(selector), *[v for _, v in args])
+
+    def _class(self, name):
+        return self.objc.objc_getClass(name)
+
+    def _nsstring(self, data):
+        return self._send(
+            self.c.c_void_p, self._class(b"NSString"), b"stringWithUTF8String:", (self.c.c_char_p, data)
+        )
+
+    def _nsdata(self, data):
+        return self._send(
+            self.c.c_void_p,
+            self._class(b"NSData"),
+            b"dataWithBytes:length:",
+            (self.c.c_char_p, data),
+            (self.c.c_ulong, len(data)),
+        )
+
+    def _bytes(self, nsdata):
+        length = self._send(self.c.c_ulong, nsdata, b"length")
+        return self.c.string_at(self._send(self.c.c_void_p, nsdata, b"bytes"), length)
+
+    def _image_rep(self, nsdata):
+        return self._send(
+            self.c.c_void_p, self._class(b"NSBitmapImageRep"), b"imageRepWithData:", (self.c.c_void_p, nsdata)
+        )
+
+    def _pooled(self, work):
+        # A background thread has no autorelease pool; without one every call leaks.
+        pool_class = self._class(b"NSAutoreleasePool")
+        pool = self._send(self.c.c_void_p, self._send(self.c.c_void_p, pool_class, b"alloc"), b"init")
+        try:
+            return work(self._send(self.c.c_void_p, self._class(b"NSPasteboard"), b"generalPasteboard"))
+        finally:
+            self._send(None, pool, b"drain")
+
+    def _change_count(self):
+        return self._pooled(lambda board: self._send(self.c.c_long, board, b"changeCount"))
+
+    def _data_for(self, board, kind):
+        return self._send(self.c.c_void_p, board, b"dataForType:", (self.c.c_void_p, self._nsstring(kind)))
+
+    def _read(self):
+        def read(board):
+            text = png = None
+            string = self._send(
+                self.c.c_void_p, board, b"stringForType:", (self.c.c_void_p, self._nsstring(self.TEXT))
+            )
+            raw = self._send(self.c.c_char_p, string, b"UTF8String") if string else None
+            if raw is not None:
+                text = raw.decode("utf-8", "replace")
+            data = self._data_for(board, self.PNG)
+            if data:
+                png = self._bytes(data)
+            else:
+                tiff = self._data_for(board, self.TIFF)
+                rep = self._image_rep(tiff) if tiff else None
+                if rep:
+                    properties = self._send(self.c.c_void_p, self._class(b"NSDictionary"), b"dictionary")
+                    converted = self._send(
+                        self.c.c_void_p,
+                        rep,
+                        b"representationUsingType:properties:",
+                        (self.c.c_ulong, self.PNG_FILE_TYPE),
+                        (self.c.c_void_p, properties),
+                    )
+                    if converted:
+                        png = self._bytes(converted)
+            types = self._send(self.c.c_void_p, board, b"types")
+            secret = bool(types) and self._send(
+                self.c.c_bool, types, b"containsObject:", (self.c.c_void_p, self._nsstring(self.CONCEALED))
+            )
+            return text, png, secret
+
+        return self._pooled(read)
+
+    def _write(self, text, png):
+        def put(board, nsdata, kind):
+            self._send(
+                self.c.c_bool,
+                board,
+                b"setData:forType:",
+                (self.c.c_void_p, nsdata),
+                (self.c.c_void_p, self._nsstring(kind)),
+            )
+
+        def write(board):
+            self._send(self.c.c_long, board, b"clearContents")
+            if text is not None:
+                self._send(
+                    self.c.c_bool,
+                    board,
+                    b"setString:forType:",
+                    (self.c.c_void_p, self._nsstring(text.encode("utf-8"))),
+                    (self.c.c_void_p, self._nsstring(self.TEXT)),
+                )
+            if png:
+                data = self._nsdata(png)
+                put(board, data, self.PNG)
+                rep = self._image_rep(data)
+                tiff = self._send(self.c.c_void_p, rep, b"TIFFRepresentation") if rep else None
+                if tiff:
+                    put(board, tiff, self.TIFF)  # for apps that only paste TIFF
+
+        self._pooled(write)

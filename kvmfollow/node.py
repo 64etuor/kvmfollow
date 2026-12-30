@@ -1,0 +1,137 @@
+"""Coordinate keyboard arrivals, local devices and optional clipboard sharing."""
+
+import base64
+import logging
+import threading
+import time
+
+from .clipboard import make_clipboard
+from .clipboard.base import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, describe_clip
+from .devices import ReceiverBackend, make_backend
+from .follow import Follower, wake_display
+from .hidpp import HidppError
+from .network import HubLink
+
+log = logging.getLogger(__name__)
+
+
+def run_node(cfg):
+    channel = int(cfg["channel"])
+    kb_pid, mouse_pid = int(cfg["keyboard_pid"], 16), int(cfg["mouse_pid"], 16)
+    link = None
+
+    def keyboard_arrived(wake=True):
+        cancel = follower.select(channel)
+        if cancel is None:
+            return
+
+        if wake and cfg.get("wake_display", True):
+            threading.Thread(target=wake_display, args=(cancel,), daemon=True).start()
+
+        def announce():
+            for delay in (0, 2, 4, 8):
+                if cancel.wait(delay):
+                    return
+                if delay:
+                    if backend.mouse_present():
+                        return
+                    try:
+                        here, current = backend.status(kb_pid)
+                    except (HidppError, OSError) as error:
+                        log.warning("keyboard recheck: %s", error)
+                        continue
+                    if not here or current != channel or cancel.is_set():
+                        return
+                    log.info("mouse absent; re-announcing keyboard on ch%d", channel)
+                link.send({"type": "kb_arrived", "channel": channel})
+            if not cancel.wait(3) and not backend.mouse_present():
+                log.warning("mouse not detected after keyboard arrival on ch%d", channel)
+
+        threading.Thread(target=announce, daemon=True).start()
+
+    def follow(target, origin):
+        # The hub echoes our own announcement. Local arrivals already handled it.
+        if target != channel:
+            follower.select(target)
+
+    clipboard = None
+    if cfg.get("clipboard", False):
+        try:
+            clipboard = make_clipboard()
+        except Exception as error:
+            log.warning("clipboard sharing unavailable: %s", error)
+
+    def local_copy(text, png):
+        item = {"type": "clip"}
+        if text is not None:
+            if len(text.encode("utf-8")) > MAX_CLIP_BYTES:
+                log.info("clipboard text of %d chars is too large to share", len(text))
+            else:
+                item["text"] = text
+        if png:
+            if len(png) > MAX_IMAGE_BYTES:
+                log.info("clipboard image of %d KB is too large to share", len(png) // 1024)
+            else:
+                item["image"] = base64.b64encode(png).decode("ascii")
+        if len(item) == 1:
+            return
+        log.info("clipboard copied here (%s); sharing", describe_clip(item))
+        link.send(item)
+
+    def remote_copy(item, origin):
+        try:
+            applied = clipboard.set(
+                item.get("text"), base64.b64decode(item["image"]) if item.get("image") else None
+            )
+        except Exception as error:  # a bad image must not take the link thread down
+            log.warning("could not set clipboard from %s: %s", origin, error)
+            return
+        log.info(
+            "clipboard received from %s (%s)%s",
+            origin,
+            describe_clip(item),
+            "" if applied is not False else "; held until the clipboard is reachable",
+        )
+
+    def announce_keyboard():
+        """Say where the keyboard is whenever the link comes up.
+
+        A switch that happened while the hub was unreachable left the mouse on
+        another machine with nobody to tell; re-announcing heals that as soon as
+        the link is back.
+        """
+        for _ in range(20):  # the receiver may still be opening
+            if getattr(backend, "settled", True):
+                break
+            time.sleep(0.5)
+        if isinstance(backend, ReceiverBackend):
+            # A sleeping keyboard may ignore HID++ despite an online Bolt slot.
+            here = backend.settled and backend.alive and backend._online(kb_pid)
+        else:
+            try:
+                here, _ = backend.status(kb_pid)
+            except (HidppError, OSError) as error:
+                log.warning("cannot check the keyboard after reconnect: %s", error)
+                return
+        if here:
+            log.info("keyboard is here; announcing it after connecting")
+            keyboard_arrived(wake=False)
+
+    backend = make_backend(cfg, kb_pid, mouse_pid, keyboard_arrived)
+    follower = Follower(backend, channel, cfg.get("monitor", {}))
+    if isinstance(backend, ReceiverBackend):
+        backend.on_mouse_arrived = follower.mouse_arrived
+    link = HubLink(
+        cfg["hub"], cfg["token"], cfg["node"], follow, remote_copy if clipboard else None, announce_keyboard
+    )
+    threading.Thread(target=link.run, daemon=True).start()
+    if clipboard:
+        threading.Thread(target=clipboard.watch, args=(local_copy,), daemon=True).start()
+    log.info(
+        "node %s on ch%d using %s, clipboard %s",
+        cfg["node"],
+        channel,
+        type(backend).__name__,
+        type(clipboard).__name__ if clipboard else "off",
+    )
+    backend.run()

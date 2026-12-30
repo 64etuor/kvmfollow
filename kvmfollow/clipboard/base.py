@@ -1,0 +1,101 @@
+"""Change tracking and clipboard size limits."""
+
+import hashlib
+import logging
+import threading
+import time
+
+log = logging.getLogger(__name__)
+
+MAX_CLIP_BYTES = 1_000_000  # larger clipboard text is not shared
+MAX_IMAGE_BYTES = 16_000_000  # larger clipboard images (as PNG) are not shared
+CLIP_POLL = 0.4  # seconds between clipboard change checks (macOS / Windows)
+
+
+HELD_RETRY = 3  # seconds between attempts to place a clipboard item the OS refused
+
+
+def clip_fingerprint(text, png):
+    return text, hashlib.sha256(png).hexdigest() if png else None
+
+
+def describe_clip(item):
+    parts = []
+    if item.get("text") is not None:
+        parts.append("%d chars" % len(item["text"]))
+    if item.get("image"):
+        size = len(item["image"]) * 3 // 4  # base64 -> bytes, near enough for a log line
+        parts.append("image %d KB" % (size // 1024) if size >= 1024 else "image %d bytes" % size)
+    return ", ".join(parts) or "empty"
+
+
+class PolledClipboard:
+    """Change tracking shared by the macOS and Windows clipboards.
+
+    `last` fingerprints the item most recently seen or written here, so an item
+    written from the network is not echoed back as a local copy. Subclasses
+    provide `_change_count()`, `_read() -> (text, png, secret)` and
+    `_write(text, png)`; reading back what `_write` stored must return the same
+    text and PNG bytes.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.last = None
+        self.held = None  # newest item the clipboard would not take yet
+
+    def watch(self, on_copy):
+        with self.lock:
+            count = self._change_count()
+            try:
+                self.last = clip_fingerprint(*self._read()[:2])
+            except Exception as error:
+                log.warning("clipboard read failed: %s", error)
+        attempted = 0.0
+        while True:
+            time.sleep(CLIP_POLL)
+            with self.lock:
+                if self.held is not None:
+                    # Windows refuses all clipboard access while the session is locked;
+                    # keep trying so the item lands when the user unlocks.
+                    if time.time() - attempted < HELD_RETRY:
+                        continue
+                    attempted = time.time()
+                    try:
+                        self._write(*self.held)
+                    except OSError:
+                        continue
+                    log.info("held clipboard item applied")
+                    self.held = None
+                    count = self._change_count()
+                    continue
+                now = self._change_count()
+                if now == count:
+                    continue
+                count = now
+                try:
+                    text, png, secret = self._read()
+                except Exception as error:  # an odd clipboard must not stop the watcher
+                    log.warning("clipboard read failed: %s", error)
+                    continue
+                fingerprint = clip_fingerprint(text, png)
+                if (text is None and png is None) or fingerprint == self.last:
+                    continue
+                self.last = fingerprint
+            if secret:
+                log.info("clipboard holds a password-manager secret; not shared")
+            else:
+                on_copy(text, png)
+
+    def set(self, text, png):
+        """Write the item. False means the clipboard refused it and it is held for later."""
+        with self.lock:
+            self.last = clip_fingerprint(text, png)
+            try:
+                self._write(text, png)
+            except OSError as error:
+                self.held = (text, png)
+                log.info("clipboard unavailable (%s); holding the item", error)
+                return False
+            self.held = None
+            return True

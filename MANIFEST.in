@@ -1,0 +1,2 @@
+include README.ko.md CONTRIBUTING.md
+include examples/*.example.json

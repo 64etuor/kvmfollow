@@ -1,0 +1,11 @@
+{
+  "node": "desk",
+  "channel": 1,
+  "hub": "127.0.0.1:47800",
+  "token": "CHANGE_ME",
+  "transport": "receiver",
+  "keyboard_pid": "AB01",
+  "mouse_pid": "AB02",
+  "clipboard": false,
+  "wake_display": true
+}

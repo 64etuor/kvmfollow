@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kvmfollow"
+version = "0.1.0"
+license = "MIT"
+description = "Follow Logitech Easy-Switch keyboard changes with a mouse, monitor and optional clipboard"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+  "hidapi>=0.14; sys_platform == 'darwin' or sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+images = ["Pillow>=10; sys_platform == 'win32'"]
+
+[project.scripts]
+kvmfollow = "kvmfollow.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["kvmfollow*"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
