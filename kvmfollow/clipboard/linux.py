@@ -10,6 +10,8 @@ import sys
 import threading
 import time
 
+from .base import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, clip_fingerprint
+
 log = logging.getLogger(__name__)
 
 
@@ -58,6 +60,8 @@ class GtkClipboard:
                     on_copy(item.get("text"), base64.b64decode(item["image"]) if item.get("image") else None)
                 except (ValueError, KeyError):
                     pass
+                finally:
+                    line = item = None
             proc.wait()
             delay = 1 if time.time() - started > 60 else min(delay * 2, 60)
             log.warning("clipboard helper exited (%s); restarting in %ds", proc.returncode, delay)
@@ -102,24 +106,34 @@ def run_clipboard_helper():
         ok, targets = clipboard.wait_for_targets()
         if not ok:
             return None, None, False
+        if secret_hint in targets:
+            return None, None, True
         text = clipboard.wait_for_text() if clipboard.wait_is_text_available() else None
         pixbuf = clipboard.wait_for_image() if clipboard.wait_is_image_available() else None
-        return text, pixbuf, secret_hint in targets
+        return text, pixbuf, False
 
     text, pixbuf, _ = snapshot()
-    state = {"last": (text, pixel_key(pixbuf)), "buffer": b"", "pending": False}
+    state = {"last": (clip_fingerprint(text, None)[0], pixel_key(pixbuf)), "pending": False}
+    del text, pixbuf
+    buffer = bytearray()
 
     def check():
         state["pending"] = False
         text, pixbuf, secret = snapshot()
-        key = (text, pixel_key(pixbuf))
-        if (text is None and pixbuf is None) or key == state["last"]:
-            return False
-        state["last"] = key
+        if text and len(text.encode("utf-8")) > MAX_CLIP_BYTES:
+            text = None
         if secret:
             sys.stderr.write("clipboard holds a password-manager secret; not shared\n")
             return False
+        key = (clip_fingerprint(text, None)[0], pixel_key(pixbuf))
+        if (text is None and pixbuf is None) or key == state["last"]:
+            return False
+        state["last"] = key
         png = pixbuf.save_to_bufferv("png", [], [])[1] if pixbuf else None
+        if png and len(png) > MAX_IMAGE_BYTES:
+            if text is None:
+                return False
+            png = None
         item = {"text": text, "image": base64.b64encode(png).decode("ascii") if png else None}
         sys.stdout.write(json.dumps(item) + "\n")
         sys.stdout.flush()
@@ -135,7 +149,7 @@ def run_clipboard_helper():
     def apply(item):
         if item.get("text") is not None:
             clipboard.set_text(item["text"], -1)
-            state["last"] = (item["text"], None)
+            state["last"] = clip_fingerprint(item["text"], None)
         elif item.get("image"):
             loader = GdkPixbuf.PixbufLoader.new_with_type("png")
             loader.write(base64.b64decode(item["image"]))
@@ -149,13 +163,18 @@ def run_clipboard_helper():
         if not chunk:
             Gtk.main_quit()
             return False
-        state["buffer"] += chunk
-        while b"\n" in state["buffer"]:
-            line, state["buffer"] = state["buffer"].split(b"\n", 1)
+        # Split only the new chunk. Repeatedly copying and scanning the
+        # accumulated PNG makes small pipe reads quadratic.
+        parts = chunk.split(b"\n")
+        for part in parts[:-1]:
+            buffer.extend(part)
             try:
-                apply(json.loads(line))
+                apply(json.loads(buffer))
             except (ValueError, GLib.Error) as error:
                 sys.stderr.write("could not set clipboard: %s\n" % error)
+            finally:
+                buffer.clear()
+        buffer.extend(parts[-1])
         return True
 
     GLib.io_add_watch(

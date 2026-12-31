@@ -73,3 +73,23 @@ class HubTests(unittest.TestCase):
         self.assertEqual(old.read(), b"")
         self.send(client, type="kb_arrived", channel=3)
         self.assertEqual(self.receive(new)["channel"], 3)
+
+    def test_slow_peer_only_receives_latest_pending_copy_and_keeps_switch(self):
+        from kvmfollow.hub import Peer
+
+        client, server = socket.socketpair()
+        with client, server, client.makefile("rb") as reader:
+            client.settimeout(2)
+            peer = Peer("slow", server, True)
+            self.hub.clients[peer.name] = peer
+            self.hub.broadcast({"type": "clip", "text": "obsolete"})
+            self.hub.broadcast({"type": "follow", "channel": 2})
+            self.hub.broadcast({"type": "clip", "text": "latest"})
+            worker = threading.Thread(target=peer.write, daemon=True)
+            worker.start()
+            try:
+                self.assertEqual(self.receive(reader), {"type": "follow", "channel": 2})
+                self.assertEqual(self.receive(reader), {"type": "clip", "text": "latest"})
+            finally:
+                peer.stop()
+                worker.join(2)

@@ -2,10 +2,10 @@
 
 import json
 import logging
-import queue
 import socket
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 
 from .clipboard.base import describe_clip
@@ -21,20 +21,43 @@ class Peer:
     name: str
     conn: socket.socket
     clipboard: bool
-    outbox: queue.Queue = field(default_factory=lambda: queue.Queue(maxsize=8))
+    outbox: deque = field(default_factory=deque)
+    ready: threading.Condition = field(default_factory=threading.Condition)
+    closed: bool = False
+
+    def enqueue(self, kind, data):
+        """Keep control messages in order and supersede only unwritten copies."""
+        with self.ready:
+            if self.closed:
+                return False
+            if kind == "clip":
+                for index, (queued, _) in enumerate(self.outbox):
+                    if queued == "clip":
+                        del self.outbox[index]
+                        break
+            if len(self.outbox) >= 8:
+                return False
+            self.outbox.append((kind, data))
+            self.ready.notify()
+            return True
 
     def stop(self):
         try:
             self.conn.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        try:
-            self.outbox.put_nowait(None)
-        except queue.Full:
-            pass  # shutdown makes the next send fail
+        with self.ready:
+            self.closed = True
+            self.outbox.clear()
+            self.ready.notify()
 
     def write(self):
-        for data in iter(self.outbox.get, None):
+        while True:
+            with self.ready:
+                self.ready.wait_for(lambda: self.closed or self.outbox)
+                if self.closed:
+                    return
+                _, data = self.outbox.popleft()
             # A socket-wide timeout would disconnect idle readers too.
             deadline = threading.Timer(SEND_TIMEOUT, self.stop)
             deadline.start()
@@ -46,6 +69,7 @@ class Peer:
                 return
             finally:
                 deadline.cancel()
+                del data
 
 
 def read_message(reader, limit):
@@ -75,9 +99,7 @@ class Hub:
             for peer in self.clients.values():
                 if message["type"] == "clip" and (peer is sender or not peer.clipboard):
                     continue
-                try:
-                    peer.outbox.put_nowait(data)
-                except queue.Full:
+                if not peer.enqueue(message["type"], data):
                     stalled.append(peer)
         for peer in stalled:
             log.warning("outbound queue full for %s", peer.name)

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import queue
 import socket
 import threading
 import time
@@ -19,6 +20,7 @@ class HubLink:
     def __init__(self, address, token, node, on_follow, on_clip, on_connect=None):
         self.address, self.token, self.node = address, token, node
         self.on_follow, self.on_clip, self.on_connect = on_follow, on_clip, on_connect
+        self.copies = queue.Queue(maxsize=1)
         self.conn = None
         self.lock = threading.Lock()
         self.last_heard = 0.0  # wall clock, so time spent asleep counts
@@ -51,7 +53,31 @@ class HubLink:
                         pass
             log.warning("hub not connected; dropped %s", msg.get("type"))
 
+    def _apply_copies(self):
+        while True:
+            msg = self.copies.get()
+            try:
+                self.on_clip(msg, msg.get("origin"))
+            except Exception:
+                log.exception("clipboard delivery failed")
+            finally:
+                self.copies.task_done()
+                del msg
+
+    def _queue_copy(self, msg):
+        # The socket reader is the only producer. Never queue old images
+        # behind a clipboard that's locked or slow to decode.
+        try:
+            self.copies.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            self.copies.task_done()
+        self.copies.put_nowait(msg)
+
     def run(self):
+        if self.on_clip:
+            threading.Thread(target=self._apply_copies, daemon=True).start()
         host, port = self.address.rsplit(":", 1)
         delay = 1
         while True:
@@ -85,9 +111,8 @@ class HubLink:
                         if msg.get("type") == "follow":
                             self.on_follow(int(msg["channel"]), msg.get("origin"))
                         elif msg.get("type") == "clip" and self.on_clip:
-                            threading.Thread(
-                                target=self.on_clip, args=(msg, msg.get("origin")), daemon=True
-                            ).start()
+                            self._queue_copy(msg)
+                        del msg
             except (OSError, ValueError, EOFError) as error:
                 with self.lock:
                     if self.conn is not None:

@@ -88,7 +88,7 @@ Keep the hub and nodes running. Press a keyboard channel key. Look for keyboard 
 
 - **Keyboard switches alone.** Check that each node name is unique, channels match, and the hub sees both connections. Use `kvmfollow status` to inspect the local receiver. The optional `kvmfollow switch 2` command actually moves the keyboard.
 - **Screen switches back.** Check the destination's video signal, DDC/CI and monitor auto-select settings. Keep the physical input selector accessible during setup.
-- **A machine stops responding.** The hub gives each connection its own eight-message queue and five-second write deadline. A full queue or stalled write disconnects that peer. A replacement connection takes over the same node name.
+- **A machine stops responding.** The hub gives each connection its own eight-message queue and five-second write deadline. Only the latest unsent clipboard update waits in the queue. Control messages keep their order. A full queue or stalled write disconnects that peer. A replacement connection takes over the same node name.
 - **Logs.** Append `--log-file PATH` to a node or hub command. Logs include node names, addresses and clipboard sizes. Redact identifying metadata before sharing logs.
 
 For an existing single-file installation, see [migration notes](CONTRIBUTING.md#migration).

@@ -90,6 +90,8 @@ class WindowsClipboard(PolledClipboard):
         self._open()
         try:
             secret = bool(self.user32.IsClipboardFormatAvailable(self.exclude_format))
+            if secret:
+                return None, None, True
             raw = self._get(self.CF_UNICODETEXT)
             png = self._get(self.png_format)
             dib = self._get(self.CF_DIB) if png is None and self.pil else None
@@ -125,6 +127,17 @@ class WindowsClipboard(PolledClipboard):
         return out.getvalue()[14:]  # CF_DIB is a BMP without its file header
 
     def _write(self, text, png):
+        if text is None and not png:
+            return
+        # A locked desktop refuses OpenClipboard. Do not decode a bitmap
+        # or allocate any handles for a retry that cannot succeed.
+        self._open()
+        try:
+            self._write_open(text, png)
+        finally:
+            self.user32.CloseClipboard()
+
+    def _write_open(self, text, png):
         items = []
         if text is not None:
             items.append(
@@ -137,11 +150,6 @@ class WindowsClipboard(PolledClipboard):
             items.append((self.png_format, png))
             if self.pil:
                 items.append((self.CF_DIB, self._png_to_dib(png)))
-        if not items:
-            return
-        # A locked session can refuse OpenClipboard for hours. Allocate only
-        # after it succeeds and release handles until Windows owns them.
-        self._open()
         pending = {}
         try:
             for fmt, data in items:
@@ -163,6 +171,5 @@ class WindowsClipboard(PolledClipboard):
                     raise OSError("SetClipboardData failed")
                 del pending[fmt]
         finally:
-            self.user32.CloseClipboard()
             for handle in pending.values():
                 self.kernel32.GlobalFree(handle)

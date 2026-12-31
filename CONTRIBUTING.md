@@ -21,3 +21,7 @@ The tests use socket pairs and simulated devices. They do not read your clipboar
 ## Migration
 
 Keep a copy of the working installation. The old single-file daemon used a different config path and defaulted to clipboard sharing. Copy its JSON files outside the checkout to `~/.config/kvmfollow/hub.json` and `~/.config/kvmfollow/node.json` as applicable. Set `transport` explicitly, especially for Linux Bluetooth, and opt in to `clipboard` on each participating node. Run both applicable check commands. Upgrade nodes before the hub. Older nodes do not advertise clipboard participation and the new hub will exclude them from sharing. Replace service commands with the installed executable and avoid running duplicate nodes.
+
+## Clipboard memory regression
+
+Run `python -m tools.memory_probe` from the checkout to simulate a peer that stops reading during eight 2 MB clipboard messages. It prints JSON and exits unsuccessfully if more than 2.1 MB remains queued or the traced peak exceeds 10.5 MB. The figures measure Python allocations in the isolated relay, excluding the interpreter, OS clipboard and image codecs.

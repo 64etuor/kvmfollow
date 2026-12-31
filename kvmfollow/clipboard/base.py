@@ -16,7 +16,10 @@ HELD_RETRY = 3  # seconds between attempts to place a clipboard item the OS refu
 
 
 def clip_fingerprint(text, png):
-    return text, hashlib.sha256(png).hexdigest() if png else None
+    return (
+        hashlib.sha256(text.encode("utf-8")).digest() if text is not None else None,
+        hashlib.sha256(png).digest() if png else None,
+    )
 
 
 def describe_clip(item):
@@ -43,6 +46,19 @@ class PolledClipboard:
         self.lock = threading.Lock()
         self.last = None
         self.held = None  # newest item the clipboard would not take yet
+
+    def _changed_item(self):
+        text, png, secret = self._read()
+        if secret:
+            log.info("clipboard holds a password-manager secret; not shared")
+            return None
+        if text is None and png is None:
+            return None
+        fingerprint = clip_fingerprint(text, png)
+        if fingerprint == self.last:
+            return None
+        self.last = fingerprint
+        return text, png
 
     def watch(self, on_copy):
         with self.lock:
@@ -74,18 +90,13 @@ class PolledClipboard:
                     continue
                 count = now
                 try:
-                    text, png, secret = self._read()
-                except Exception as error:  # an odd clipboard must not stop the watcher
+                    item = self._changed_item()
+                except Exception as error:
                     log.warning("clipboard read failed: %s", error)
                     continue
-                fingerprint = clip_fingerprint(text, png)
-                if (text is None and png is None) or fingerprint == self.last:
-                    continue
-                self.last = fingerprint
-            if secret:
-                log.info("clipboard holds a password-manager secret; not shared")
-            else:
-                on_copy(text, png)
+            if item is not None:
+                on_copy(*item)
+                del item
 
     def set(self, text, png):
         """Write the item. False means the clipboard refused it and it is held for later."""

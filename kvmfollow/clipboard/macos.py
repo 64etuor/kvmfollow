@@ -2,7 +2,7 @@
 
 import logging
 
-from .base import PolledClipboard
+from .base import MAX_IMAGE_BYTES, PolledClipboard
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,9 @@ class MacClipboard(PolledClipboard):
 
     def _bytes(self, nsdata):
         length = self._send(self.c.c_ulong, nsdata, b"length")
+        if length > MAX_IMAGE_BYTES:
+            log.info("skipping oversized clipboard image")
+            return None
         return self.c.string_at(self._send(self.c.c_void_p, nsdata, b"bytes"), length)
 
     def _image_rep(self, nsdata):
@@ -76,6 +79,12 @@ class MacClipboard(PolledClipboard):
 
     def _read(self):
         def read(board):
+            types = self._send(self.c.c_void_p, board, b"types")
+            secret = bool(types) and self._send(
+                self.c.c_bool, types, b"containsObject:", (self.c.c_void_p, self._nsstring(self.CONCEALED))
+            )
+            if secret:
+                return None, None, True
             text = png = None
             string = self._send(
                 self.c.c_void_p, board, b"stringForType:", (self.c.c_void_p, self._nsstring(self.TEXT))
@@ -100,10 +109,6 @@ class MacClipboard(PolledClipboard):
                     )
                     if converted:
                         png = self._bytes(converted)
-            types = self._send(self.c.c_void_p, board, b"types")
-            secret = bool(types) and self._send(
-                self.c.c_bool, types, b"containsObject:", (self.c.c_void_p, self._nsstring(self.CONCEALED))
-            )
             return text, png, secret
 
         return self._pooled(read)

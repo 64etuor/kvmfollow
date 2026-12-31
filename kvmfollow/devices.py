@@ -314,7 +314,7 @@ class ReceiverBackend:
         self.io = io or make_receiver_io()
         self.kb_pid, self.mouse_pid, self.on_keyboard_arrived = kb_pid, mouse_pid, on_keyboard_arrived
         self.slots = {}  # slot -> (wpid, online)
-        self.replies = queue.Queue()
+        self.replies = queue.Queue(maxsize=64)
         self.request_lock = threading.Lock()
         self.alive = False
         self.settled = False
@@ -360,7 +360,13 @@ class ReceiverBackend:
                 elif not online and was_online and not self._online(wpid):
                     log.info("%s disconnected (slot %d)", name, slot)
         else:
-            self.replies.put(r)
+            # Ignore unsolicited reports between HID++ requests. Never
+            # block the receiver reader behind a flood of unrelated reports.
+            if self.request_lock.locked():
+                try:
+                    self.replies.put_nowait(r)
+                except queue.Full:
+                    pass
 
     def _online(self, wpid):
         return any(w == wpid and on for w, on in self.slots.values())
