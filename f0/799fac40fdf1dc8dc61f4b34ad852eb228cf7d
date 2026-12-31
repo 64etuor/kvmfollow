@@ -1,0 +1,41 @@
+CONTRIBUTING.md
+  s_51f1732c23832a::t_7a2a6e51d27c1a 24-27
+README.md
+  s_51f1732c23832a::t_958599817e961e 91
+kvmfollow/clipboard/base.py
+  s_51f1732c23832a::t_e76375b59a479a 19-22,50-62,93-94,97-99
+kvmfollow/clipboard/linux.py
+  s_51f1732c23832a::t_b28cc038d4b8f1 13-14,63-64,109-110,113,116-118,123-124,128-131,133-136,152,166-170,172,175-177
+kvmfollow/clipboard/macos.py
+  s_51f1732c23832a::t_a368d072e7072f 5,55-57,82-87
+kvmfollow/clipboard/windows.py
+  s_51f1732c23832a::t_112822c4fd324a 93-94,130-140
+kvmfollow/devices.py
+  s_51f1732c23832a::t_ed2e40d310d36c 317,363-369
+kvmfollow/hub.py
+  s_51f1732c23832a::t_26be2749b83305 8,24-42,49-52,55-60,72,102
+kvmfollow/network.py
+  s_51f1732c23832a::t_717443cdb9f214 5,23,56-77,79-80,114-115
+tests/test_clipboard.py
+  s_51f1732c23832a::t_22350fb90bba46 21-32
+tests/test_hub.py
+  s_51f1732c23832a::t_9e996639be1934 76-95
+tools/memory_probe.py
+  s_51f1732c23832a::t_3def5624ec557e 1-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.19",
+  "base_commit_sha": "f0799fac40fdf1dc8dc61f4b34ad852eb228cf7d",
+  "prompts": {},
+  "sessions": {
+    "s_51f1732c23832a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c6ce-84a3-7822-a4e0-93ed0e703887",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "64etuor <130260521+64etuor@users.noreply.github.com>"
+    }
+  }
+}
