@@ -117,13 +117,16 @@ def run_clipboard_helper():
         return text, pixbuf, False
 
     text, pixbuf, _ = snapshot()
-    state = {"last": (clip_fingerprint(text, None)[0], pixel_key(pixbuf)), "pending": False}
+    state = {"last": (clip_fingerprint(text, None)[0], pixel_key(pixbuf)), "pending": False, "applied": 0}
     del text, pixbuf
     buffer = bytearray()
 
     def check():
         state["pending"] = False
+        applied = state["applied"]
         text, pixbuf, secret = snapshot()
+        if state["applied"] != applied:
+            return False  # reading runs the main loop, and a remote item replaced this one
         if text and len(text.encode("utf-8")) > MAX_CLIP_BYTES:
             text = None
         if secret:
@@ -151,6 +154,7 @@ def run_clipboard_helper():
     clipboard.connect("owner-change", owner_changed)
 
     def apply(item):
+        state["applied"] += 1
         if item.get("text") is not None:
             clipboard.set_text(item["text"], -1)
             state["last"] = clip_fingerprint(item["text"], None)

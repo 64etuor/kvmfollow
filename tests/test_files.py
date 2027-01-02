@@ -9,7 +9,7 @@ import time
 import unicodedata
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from kvmfollow.clipboard import files
 from kvmfollow.clipboard.base import PolledClipboard
@@ -79,6 +79,9 @@ class FileTests(unittest.TestCase):
 
     def test_received_files_are_not_echoed_but_edits_are_shared(self):
         class Fake(PolledClipboard):
+            def _change_count(self):
+                return 1
+
             def _write(self, text, png, paths):
                 self.item = "added by the OS", None, paths, False
 
@@ -237,6 +240,61 @@ class ExpiryTests(unittest.TestCase):
         with patch("kvmfollow.clipboard.base.time.monotonic", lambda: now[0]):
             copies = self.watch(clipboard, [lambda: clipboard.set(None, b"png"), rewrite, lambda: None])
         self.assertEqual(copies, [])
+
+    def test_expiry_survives_a_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            first, second, other = self.Fake(), self.Fake(), self.Fake()
+            for clipboard in (first, second, other):
+                clipboard.state_path = Path(root, "state.json")
+            first.set(None, b"png")
+            self.assertNotIn("png", first.state_path.read_text())
+            second.item, other.item = first.item, (None, b"local", ())
+            self.watch(other, [lambda: self.expire(other)])
+            self.assertEqual(other.item[1], b"local")
+            self.assertFalse(other.state_path.exists())
+            first.set(None, b"png")
+            self.watch(second, [lambda: self.expire(second)])
+            self.assertEqual(second.item, (None, None, ()))
+            self.assertFalse(second.state_path.exists())
+            first.set("text", None)
+            self.assertFalse(first.state_path.exists())
+
+    def test_user_recopy_of_received_item_is_kept(self):
+        clipboard = self.Fake()
+        with patch("kvmfollow.clipboard.base.time.monotonic", side_effect=[10, 10.4, 60]):
+            clipboard.set(None, b"png")
+            self.assertIsNone(clipboard._changed_item())
+            self.assertIsNotNone(clipboard.expires)
+            clipboard._write(None, b"png", ())
+            self.assertIsNone(clipboard._changed_item())
+        self.assertIsNone(clipboard.expires)
+
+    def test_late_look_at_our_own_write_keeps_the_expiry(self):
+        clipboard = self.Fake()
+        with patch("kvmfollow.clipboard.base.time.monotonic", side_effect=[10, 60]):
+            clipboard.set(None, b"png")
+            self.assertIsNone(clipboard._changed_item())
+        self.assertIsNotNone(clipboard.expires)
+
+    def test_restart_on_a_locked_desktop_restores_the_expiry(self):
+        with tempfile.TemporaryDirectory() as root:
+            first, second = self.Fake(), self.Fake()
+            first.state_path = second.state_path = Path(root, "state.json")
+            first.set(None, b"png")
+            second.item, read = first.item, second._read
+            second._read = Mock(side_effect=OSError("locked"))
+
+            def unlock():
+                second._read = read
+
+            copies = self.watch(second, [lambda: None, unlock, lambda: None])
+            self.assertEqual((second.expires, copies), (first.expires, []))
+
+    def test_crlf_text_is_not_echoed(self):
+        clipboard = self.Fake()
+        clipboard.set("a\r\nb", None)
+        clipboard.item = ("a\nb", None, ())
+        self.assertIsNone(clipboard._changed_item())
 
     def test_watch_retries_a_busy_clipboard(self):
         clipboard = self.Fake()

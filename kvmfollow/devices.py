@@ -425,8 +425,16 @@ class ReceiverBackend:
 
     def run(self):
         while True:
-            if not self.connect():
+            try:
+                connected = self.connect()
+            except OSError as error:  # unplugged during setup
+                log.warning("receiver setup failed: %s", error)
+                self.alive = False
+                self.io.close()
+                connected = False
+            if not connected:
                 log.info("no Logitech receiver found; retrying")
+                self.reopened = True  # the hub link may have looked for the keyboard already
                 time.sleep(5)
                 continue
             log.info(

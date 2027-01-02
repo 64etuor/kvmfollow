@@ -24,6 +24,7 @@ class Peer:
     conn: socket.socket
     clipboard: bool
     files: bool = False  # older and Linux nodes take only text and images
+    follow: bool = True  # false on a link that only carries copies
     outbox: deque = field(default_factory=deque)
     ready: threading.Condition = field(default_factory=threading.Condition)
     closed: bool = False
@@ -107,6 +108,8 @@ class Hub:
             for peer in self.clients.values():
                 if message["type"] == "clip" and (peer is sender or not peer.clipboard):
                     continue
+                if message["type"] == "follow" and not peer.follow:
+                    continue
                 payload = data if peer.files else plain
                 if payload is None:
                     continue
@@ -160,7 +163,13 @@ class Hub:
                 if not isinstance(name, str) or not name.strip() or not name.isprintable():
                     raise ValueError("invalid node name")
                 conn.settimeout(None)
-                peer = Peer(name, conn, hello.get("clipboard") is True, hello.get("files") is True)
+                peer = Peer(
+                    name,
+                    conn,
+                    hello.get("clipboard") is True,
+                    hello.get("files") is True,
+                    hello.get("follow") is not False,
+                )
                 with self.lock:
                     previous = self.clients.get(name)
                     self.clients[name] = peer

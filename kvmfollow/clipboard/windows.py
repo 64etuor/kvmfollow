@@ -119,7 +119,10 @@ class WindowsClipboard(PolledClipboard):
             end = png.rfind(b"IEND")
             png = png[: end + 8] if end >= 0 else png
         elif dib:
-            png = self._dib_to_png(dib)
+            try:
+                png = self._dib_to_png(dib)
+            except Exception as error:  # Pillow's own errors are OSErrors; this is not a busy clipboard
+                log.warning("clipboard bitmap not shared: %s", error)
         return text, png, parse_hdrop(drop) if drop else (), secret
 
     def _dib_to_png(self, dib):
@@ -175,7 +178,10 @@ class WindowsClipboard(PolledClipboard):
         if png:
             items.append((self.png_format, png))
             if self.pil:
-                items.append((self.CF_DIB, self._png_to_dib(png)))
+                try:
+                    items.append((self.CF_DIB, self._png_to_dib(png)))
+                except Exception as error:
+                    raise ValueError("cannot decode image: %s" % error)  # an OSError would be retried
         pending = {}
         try:
             for fmt, data in items:

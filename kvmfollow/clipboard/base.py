@@ -1,6 +1,7 @@
 """Change tracking and clipboard size limits."""
 
 import hashlib
+import json
 import logging
 import os
 import threading
@@ -32,9 +33,14 @@ def clip_fingerprint(text, png, files=()):
         # The OS may add a name or icon to copied files, so only the files count.
         return tuple(file_key(path) for path in files)
     return (
-        hashlib.sha256(text.encode("utf-8")).digest() if text is not None else None,
+        # Windows stores CRLF and reads back LF.
+        hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).digest() if text is not None else None,
         hashlib.sha256(png).digest() if png else None,
     )
+
+
+def state_key(fingerprint):
+    return hashlib.sha256(repr(fingerprint).encode("utf-8")).hexdigest()
 
 
 def describe_clip(item):
@@ -69,16 +75,50 @@ class PolledClipboard:
         self.last = None
         self.received = False  # whether `last` came from the network
         self.seen = float("-inf")  # when `last` was last found on the clipboard
+        self.written = None  # change count right after the last write from the network
         self.held = None  # newest item the clipboard would not take yet
         self.ttl = 0  # seconds to keep a received image or files; 0 keeps them
         self.expires = None  # when to clear the item on the clipboard, in wall-clock time
         self.held_expires = None
+        self.state_path = None  # where to remember an expiry across restarts
+
+    def _save_expiry(self):
+        """Store only a hash of the item, never its content."""
+        if self.state_path is None:
+            return
+        try:
+            if self.expires is None:
+                if self.state_path.exists():
+                    self.state_path.unlink()
+                return
+            self.state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.state_path.write_text(json.dumps({"item": state_key(self.last), "expires": self.expires}))
+        except OSError as error:
+            log.warning("could not store the clipboard expiry: %s", error)
+
+    def _disown(self):
+        """Stop the expiry, also for later runs."""
+        if self.expires is not None:
+            self.expires = None
+            self._save_expiry()
+
+    def _load_expiry(self):
+        if self.state_path is None:
+            return
+        try:
+            state = json.loads(self.state_path.read_text())
+            if state["item"] == state_key(self.last):
+                self.received, self.expires = True, float(state["expires"])
+            else:
+                self.state_path.unlink()  # replaced while this was not running
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
 
     def _changed_item(self):
         text, png, files, secret = self._read()
         fingerprint = clip_fingerprint(text, png, files)
         if secret or fingerprint != self.last:
-            self.expires = None  # the received item is gone; never drop a local copy
+            self._disown()  # the received item is gone; never drop a local copy
         if secret:
             log.info("clipboard holds a password-manager secret; not shared")
             return None
@@ -87,7 +127,10 @@ class PolledClipboard:
         seen, self.seen = self.seen, time.monotonic()
         # One copy can change the clipboard more than once, for example when
         # Explorer renders a format only as it is read.
-        if fingerprint == self.last and (self.received or self.seen - seen < SAME_COPY):
+        again = self.seen - seen >= SAME_COPY and self._change_count() != self.written
+        if fingerprint == self.last and (self.received or not again):
+            if again:
+                self._disown()  # the user copied the received item, so it is theirs now
             return None
         self.last, self.received = fingerprint, False
         return text, png, files
@@ -101,16 +144,26 @@ class PolledClipboard:
         except OSError:  # locked or busy
             self.expires = time.time() + HELD_RETRY
             return
-        self.expires = self.last = None
+        self._disown()
+        self.last = None
         log.info("received clipboard item expired; dropped")
+
+    def _begin(self):
+        """Take what is already on the clipboard as known; None if it is out of reach."""
+        count = self._change_count()
+        try:
+            self.last = clip_fingerprint(*self._read()[:3])
+        except OSError:  # locked or busy
+            return None
+        except Exception as error:
+            log.warning("clipboard read failed: %s", error)
+        else:
+            self._load_expiry()
+        return count
 
     def watch(self, on_copy):
         with self.lock:
-            count = self._change_count()
-            try:
-                self.last = clip_fingerprint(*self._read()[:3])
-            except Exception as error:
-                log.warning("clipboard read failed: %s", error)
+            count = self._begin()
         attempted = 0.0
         busy = None  # change count last reported as unreadable
         while True:
@@ -135,6 +188,9 @@ class PolledClipboard:
                         continue
                     log.info("held clipboard item applied")
                     continue
+                if count is None:
+                    count = self._begin()
+                    continue
                 now = self._change_count()
                 if now == count:
                     self._drop_expired(count)
@@ -148,7 +204,7 @@ class PolledClipboard:
                     continue
                 except Exception as error:
                     count = now
-                    self.expires = None  # perhaps a local copy; never clear it
+                    self._disown()  # perhaps a local copy; never clear it
                     log.warning("clipboard read failed: %s", error)
                     continue
                 count = now
@@ -165,8 +221,9 @@ class PolledClipboard:
             self.last = previous
             raise
         self.expires = expires
-        self.received = True
+        self.received, self.seen, self.written = True, time.monotonic(), self._change_count()
         self.held = self.held_expires = None
+        self._save_expiry()
 
     def set(self, text, png, files=()):
         """Write the item. False means the clipboard refused it and it is held for later."""

@@ -4,6 +4,7 @@ import base64
 import logging
 import threading
 import time
+from pathlib import Path
 
 from .clipboard import make_clipboard
 from .clipboard.base import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, describe_clip
@@ -21,7 +22,7 @@ FILE_GRACE = 60  # seconds files outlive their clipboard entry, for a paste stil
 def run_node(cfg):
     channel = int(cfg["channel"])
     kb_pid, mouse_pid = int(cfg["keyboard_pid"], 16), int(cfg["mouse_pid"], 16)
-    link = None
+    link = copies = None
 
     def keyboard_arrived(wake=True):
         cancel = follower.select(channel)
@@ -63,6 +64,7 @@ def run_node(cfg):
         try:
             clipboard = make_clipboard()
             clipboard.ttl = ttl
+            clipboard.state_path = Path("~/.cache/kvmfollow/received.json").expanduser()
         except Exception as error:
             log.warning("clipboard sharing unavailable: %s", error)
 
@@ -91,12 +93,12 @@ def run_node(cfg):
         if len(item) == 1:
             return
         log.info("clipboard copied here (%s); sharing", describe_clip(item))
-        link.send(item)
+        copies.send(item)
 
     def expire_files():
         while True:
+            time.sleep(30)  # first let the clipboard forget files that expired while stopped
             drop_old_files(ttl + FILE_GRACE)
-            time.sleep(30)
 
     def remote_copy(item, origin):
         try:
@@ -148,12 +150,24 @@ def run_node(cfg):
         cfg["token"],
         cfg["node"],
         follow,
-        remote_copy if clipboard else None,
+        None,
         announce_keyboard,
-        files=bool(clipboard and clipboard.supports_files),
     )
     threading.Thread(target=link.run, daemon=True).start()
     if clipboard:
+        # A large copy takes seconds to send. On its own connection it cannot hold up
+        # a switch, which would then arrive late and pull the mouse back. The name
+        # differs because the hub keeps one connection per name.
+        copies = HubLink(
+            cfg["hub"],
+            cfg["token"],
+            cfg["node"] + " clipboard",
+            lambda channel, origin: None,
+            remote_copy,
+            files=clipboard.supports_files,
+            control=False,
+        )
+        threading.Thread(target=copies.run, daemon=True).start()
         threading.Thread(target=clipboard.watch, args=(local_copy,), daemon=True).start()
         if ttl and clipboard.supports_files:
             threading.Thread(target=expire_files, daemon=True).start()
