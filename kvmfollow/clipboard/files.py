@@ -37,7 +37,7 @@ def pack_files(paths):
 
 def safe_name(name):
     """A single path component valid on every OS. macOS may send decomposed Hangul."""
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", unicodedata.normalize("NFC", name)).rstrip(". ")
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]', "_", unicodedata.normalize("NFC", name)).rstrip(". ")
     if not name or RESERVED.match(name):
         name = "_" + name
     if len(name) > 150:  # leave room for the directory within Windows' 260

@@ -1,6 +1,7 @@
 """Copied files: packing, storage, native formats and delivery. No system clipboard access."""
 
 import os
+import shlex
 import struct
 import sys
 import tempfile
@@ -55,6 +56,7 @@ class FileTests(unittest.TestCase):
         self.assertEqual(len({path.casefold() for path in paths}), len(names))
         self.assertEqual(len({os.path.dirname(os.path.realpath(path)) for path in paths}), 1)
         self.assertEqual(files.safe_name("NUL.csv"), "_NUL.csv")
+        self.assertEqual(files.safe_name("a\x7f\x9bb\n.csv"), "a__b_.csv")
 
     def test_only_long_names_are_shortened(self):
         name = "1. Meeting notes for January 2027"
@@ -97,13 +99,13 @@ class FileTests(unittest.TestCase):
         clipboard._send(c.c_void_p, board, b"retain")
         self.addCleanup(clipboard._send, None, board, b"releaseGlobally")
         clipboard._board = lambda: board
-        other = self.root / "b #1%.csv"
+        other = self.root / "b #1% $(id)'s.csv"
         other.write_bytes(b"b")
         paths = [str(self.source), str(other)]
         for png in (None, b"not decoded"):
             clipboard.set(None, png, paths)
             text, image, found, _ = clipboard._read()
-            self.assertEqual(text, "\n".join(paths))
+            self.assertEqual(text, " ".join(shlex.quote(path) for path in paths))
             self.assertEqual([unicodedata.normalize("NFC", path) for path in found], paths)
             self.assertEqual(image, png)
             self.assertIsNone(clipboard._changed_item())

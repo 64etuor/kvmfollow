@@ -1,6 +1,7 @@
 """Native NSPasteboard adapter."""
 
 import logging
+import shlex
 
 from .base import MAX_IMAGE_BYTES, PolledClipboard
 
@@ -143,7 +144,9 @@ class MacClipboard(PolledClipboard):
 
     def _write(self, text, png, files=()):
         if files and text is None:
-            text = "\n".join(files)  # for terminals and text fields, which ignore files
+            # For terminals and text fields, which ignore files. Quoted because another
+            # machine chose the names and a shell would expand them.
+            text = " ".join(shlex.quote(path) for path in files)
 
         def put(board, nsdata, kind):
             self._send(
