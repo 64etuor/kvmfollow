@@ -1,0 +1,23 @@
+kvmfollow/clipboard/files.py
+  s_a116c0e5388b1f::t_03c28e66f6fe32 40
+kvmfollow/clipboard/macos.py
+  s_a116c0e5388b1f::t_b4daf70fb1ac35 4,147-149
+tests/test_files.py
+  s_a116c0e5388b1f::t_b090f2a381ced8 4,59,102,108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.19",
+  "base_commit_sha": "5554c4d453f60342b466ab9abf0d6c92879f53ce",
+  "prompts": {},
+  "sessions": {
+    "s_a116c0e5388b1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "41bf13cb-b27d-42ff-8c95-e4cf7869c6ef",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "64etuor <130260521+64etuor@users.noreply.github.com>"
+    }
+  }
+}
