@@ -13,6 +13,7 @@ class MacClipboard(PolledClipboard):
     TEXT = b"public.utf8-plain-text"
     PNG = b"public.png"
     TIFF = b"public.tiff"  # what most macOS apps put on the pasteboard for images
+    FILE_URL = b"public.file-url"  # one per pasteboard item
     CONCEALED = b"org.nspasteboard.ConcealedType"  # set by password managers
     PNG_FILE_TYPE = 4  # NSBitmapImageFileTypePNG
 
@@ -62,12 +63,15 @@ class MacClipboard(PolledClipboard):
             self.c.c_void_p, self._class(b"NSBitmapImageRep"), b"imageRepWithData:", (self.c.c_void_p, nsdata)
         )
 
+    def _board(self):
+        return self._send(self.c.c_void_p, self._class(b"NSPasteboard"), b"generalPasteboard")
+
     def _pooled(self, work):
         # A background thread has no autorelease pool; without one every call leaks.
         pool_class = self._class(b"NSAutoreleasePool")
         pool = self._send(self.c.c_void_p, self._send(self.c.c_void_p, pool_class, b"alloc"), b"init")
         try:
-            return work(self._send(self.c.c_void_p, self._class(b"NSPasteboard"), b"generalPasteboard"))
+            return work(self._board())
         finally:
             self._send(None, pool, b"drain")
 
@@ -77,6 +81,25 @@ class MacClipboard(PolledClipboard):
     def _data_for(self, board, kind):
         return self._send(self.c.c_void_p, board, b"dataForType:", (self.c.c_void_p, self._nsstring(kind)))
 
+    def _files(self, board):
+        paths = []
+        kind = self._nsstring(self.FILE_URL)
+        items = self._send(self.c.c_void_p, board, b"pasteboardItems")
+        for index in range(self._send(self.c.c_ulong, items, b"count") if items else 0):
+            item = self._send(self.c.c_void_p, items, b"objectAtIndex:", (self.c.c_ulong, index))
+            string = self._send(self.c.c_void_p, item, b"stringForType:", (self.c.c_void_p, kind))
+            if not string:
+                continue
+            url = self._send(
+                self.c.c_void_p, self._class(b"NSURL"), b"URLWithString:", (self.c.c_void_p, string)
+            )
+            # Finder may offer a file-reference URL; filePathURL resolves it.
+            url = self._send(self.c.c_void_p, url, b"filePathURL") if url else None
+            path = self._send(self.c.c_void_p, url, b"path") if url else None
+            if path:
+                paths.append(self._send(self.c.c_char_p, path, b"UTF8String").decode("utf-8"))
+        return paths
+
     def _read(self):
         def read(board):
             types = self._send(self.c.c_void_p, board, b"types")
@@ -84,8 +107,9 @@ class MacClipboard(PolledClipboard):
                 self.c.c_bool, types, b"containsObject:", (self.c.c_void_p, self._nsstring(self.CONCEALED))
             )
             if secret:
-                return None, None, True
+                return None, None, (), True
             text = png = None
+            files = self._files(board)
             string = self._send(
                 self.c.c_void_p, board, b"stringForType:", (self.c.c_void_p, self._nsstring(self.TEXT))
             )
@@ -95,7 +119,7 @@ class MacClipboard(PolledClipboard):
             data = self._data_for(board, self.PNG)
             if data:
                 png = self._bytes(data)
-            else:
+            elif not files:  # a TIFF next to files is their icon
                 tiff = self._data_for(board, self.TIFF)
                 rep = self._image_rep(tiff) if tiff else None
                 if rep:
@@ -109,11 +133,11 @@ class MacClipboard(PolledClipboard):
                     )
                     if converted:
                         png = self._bytes(converted)
-            return text, png, secret
+            return text, png, files, secret
 
         return self._pooled(read)
 
-    def _write(self, text, png):
+    def _write(self, text, png, files=()):
         def put(board, nsdata, kind):
             self._send(
                 self.c.c_bool,
@@ -125,6 +149,17 @@ class MacClipboard(PolledClipboard):
 
         def write(board):
             self._send(self.c.c_long, board, b"clearContents")
+            if files:
+                urls = self._send(self.c.c_void_p, self._class(b"NSMutableArray"), b"array")
+                for path in files:
+                    url = self._send(
+                        self.c.c_void_p,
+                        self._class(b"NSURL"),
+                        b"fileURLWithPath:",
+                        (self.c.c_void_p, self._nsstring(path.encode("utf-8"))),
+                    )
+                    self._send(None, urls, b"addObject:", (self.c.c_void_p, url))
+                self._send(self.c.c_bool, board, b"writeObjects:", (self.c.c_void_p, urls))
             if text is not None:
                 self._send(
                     self.c.c_bool,

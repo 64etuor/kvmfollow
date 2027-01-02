@@ -13,6 +13,7 @@ from .clipboard.base import describe_clip
 log = logging.getLogger(__name__)
 PING_INTERVAL = 20
 SEND_TIMEOUT = 5
+MIN_SEND_RATE = 1_000_000  # bytes/s a peer must sustain beyond that, so large files can arrive
 MAX_FRAME = 28_000_000  # base64 PNG plus escaped text and JSON overhead
 
 
@@ -21,6 +22,7 @@ class Peer:
     name: str
     conn: socket.socket
     clipboard: bool
+    files: bool = False  # older and Linux nodes take only text and images
     outbox: deque = field(default_factory=deque)
     ready: threading.Condition = field(default_factory=threading.Condition)
     closed: bool = False
@@ -59,7 +61,7 @@ class Peer:
                     return
                 _, data = self.outbox.popleft()
             # A socket-wide timeout would disconnect idle readers too.
-            deadline = threading.Timer(SEND_TIMEOUT, self.stop)
+            deadline = threading.Timer(SEND_TIMEOUT + len(data) / MIN_SEND_RATE, self.stop)
             deadline.start()
             try:
                 self.conn.sendall(data)
@@ -92,6 +94,11 @@ class Hub:
 
     def broadcast(self, message, sender=None):
         data = (json.dumps(message) + "\n").encode()
+        plain = data
+        if message.get("files"):
+            rest = {key: value for key, value in message.items() if key != "files"}
+            has_rest = rest.get("text") is not None or rest.get("image")
+            plain = (json.dumps(rest) + "\n").encode() if has_rest else None
         stalled = []
         with self.lock:
             if sender and self.clients.get(sender.name) is not sender:
@@ -99,7 +106,10 @@ class Hub:
             for peer in self.clients.values():
                 if message["type"] == "clip" and (peer is sender or not peer.clipboard):
                     continue
-                if not peer.enqueue(message["type"], data):
+                payload = data if peer.files else plain
+                if payload is None:
+                    continue
+                if not peer.enqueue(message["type"], payload):
                     stalled.append(peer)
         for peer in stalled:
             log.warning("outbound queue full for %s", peer.name)
@@ -116,10 +126,24 @@ class Hub:
             text, image = message.get("text"), message.get("image")
             if any(value is not None and not isinstance(value, str) for value in (text, image)):
                 raise ValueError("invalid clipboard item")
-            if text is None and not image:
+            files = message.get("files")
+            if files is not None and not (
+                isinstance(files, list)
+                and all(
+                    isinstance(entry, dict)
+                    and isinstance(entry.get("name"), str)
+                    and isinstance(entry.get("data"), str)
+                    for entry in files
+                )
+            ):
+                raise ValueError("invalid clipboard files")
+            if text is None and not image and not files:
                 return
             log.info("clipboard from %s (%s)", peer.name, describe_clip(message))
-            self.broadcast({"type": "clip", "text": text, "image": image, "origin": peer.name}, peer)
+            item = {"type": "clip", "text": text, "image": image, "origin": peer.name}
+            if files:
+                item["files"] = files
+            self.broadcast(item, peer)
 
     def handle(self, conn):
         peer = None
@@ -134,7 +158,7 @@ class Hub:
                 if not isinstance(name, str) or not name.strip() or not name.isprintable():
                     raise ValueError("invalid node name")
                 conn.settimeout(None)
-                peer = Peer(name, conn, hello.get("clipboard") is True)
+                peer = Peer(name, conn, hello.get("clipboard") is True, hello.get("files") is True)
                 with self.lock:
                     previous = self.clients.get(name)
                     self.clients[name] = peer

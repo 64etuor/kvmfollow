@@ -13,7 +13,7 @@ KVMFollow runs a **node** on each computer and one **hub** on a reachable comput
 | Direct Bluetooth | Linux only, with access to the device's hidraw interface |
 | Monitor input | macOS with [m1ddc](https://github.com/waydabber/m1ddc) and a DDC/CI display that accepts commands on the inactive input |
 | Display wake | macOS, Windows or Linux with GNOME Mutter. The computer must already be awake |
-| Optional clipboard | Text and PNG on macOS, Windows or Linux with GTK 3 and a graphical session |
+| Optional clipboard | Text and PNG on macOS, Windows or Linux with GTK 3 and a graphical session. Copied files on macOS and Windows |
 
 ## Try it on two computers
 
@@ -82,13 +82,13 @@ Keep the hub and nodes running. Press a keyboard channel key. Look for keyboard 
 
 **Display wake.** Set `wake_display` to `false` to disable wake requests. Waking the display does not unlock the session or wake a suspended computer.
 
-**Clipboard.** Set `clipboard` to `true` only on participating nodes. Every opted-in peer can receive copied data, including sensitive text. Do not rely on password-manager detection. Text is limited to 1,000,000 UTF-8 bytes and PNG to 16,000,000 bytes. Disconnected peers do not receive a replay. A locked clipboard may hold the latest item until it becomes writable.
+**Clipboard.** Set `clipboard` to `true` only on participating nodes. Every opted-in peer can receive copied data, including sensitive text. Do not rely on password-manager detection. Text is limited to 1,000,000 UTF-8 bytes and PNG to 16,000,000 bytes. Disconnected peers do not receive a replay. Files copied in Finder or Explorer are shared with their contents, up to 100 files and 16,000,000 bytes in total. Folders are not shared. Received files are stored in `~/.cache/kvmfollow/files`, where only the latest two batches are kept. File sharing needs the updated version on the hub and on both nodes. On macOS, the interpreter may need permission to read folders such as Documents and Downloads. A locked clipboard may hold the latest item until it becomes writable.
 
 ## Troubleshooting
 
 - **Keyboard switches alone.** Check that each node name is unique, channels match, and the hub sees both connections. Use `kvmfollow status` to inspect the local receiver. The optional `kvmfollow switch 2` command actually moves the keyboard.
 - **Screen switches back.** Check the destination's video signal, DDC/CI and monitor auto-select settings. Keep the physical input selector accessible during setup.
-- **A machine stops responding.** The hub gives each connection its own eight-message queue and five-second write deadline. Only the latest unsent clipboard update waits in the queue. Control messages keep their order. A full queue or stalled write disconnects that peer. A replacement connection takes over the same node name.
+- **A machine stops responding.** The hub gives each connection its own eight-message queue and a write deadline of five seconds plus one second per megabyte. Only the latest unsent clipboard update waits in the queue. Control messages keep their order. A full queue or stalled write disconnects that peer. A replacement connection takes over the same node name.
 - **Logs.** Append `--log-file PATH` to a node or hub command. Logs include node names, addresses and clipboard sizes. Redact identifying metadata before sharing logs.
 
 For an existing single-file installation, see [migration notes](CONTRIBUTING.md#migration).

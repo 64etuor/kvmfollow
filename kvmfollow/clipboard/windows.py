@@ -2,11 +2,24 @@
 
 import io
 import logging
+import struct
 import time
 
 from .base import PolledClipboard
 
 log = logging.getLogger(__name__)
+
+
+def parse_hdrop(raw):
+    """Paths in a CF_HDROP block: a DROPFILES header, then NUL-terminated names."""
+    offset, _, _, _, wide = struct.unpack_from("<IiiiI", raw)
+    names = raw[offset:].decode("utf-16-le", "surrogatepass") if wide else raw[offset:].decode("mbcs")
+    return names.split("\x00\x00", 1)[0].strip("\x00").split("\x00") if names.strip("\x00") else []
+
+
+def build_hdrop(paths):
+    names = "\x00".join(paths) + "\x00\x00"
+    return struct.pack("<IiiiI", 20, 0, 0, 0, 1) + names.encode("utf-16-le", "surrogatepass")
 
 
 class WindowsClipboard(PolledClipboard):
@@ -19,6 +32,7 @@ class WindowsClipboard(PolledClipboard):
 
     CF_DIB = 8
     CF_UNICODETEXT = 13
+    CF_HDROP = 15  # files copied in Explorer: paths only, no text
     GMEM_MOVEABLE = 0x0002
 
     def __init__(self):
@@ -91,9 +105,10 @@ class WindowsClipboard(PolledClipboard):
         try:
             secret = bool(self.user32.IsClipboardFormatAvailable(self.exclude_format))
             if secret:
-                return None, None, True
+                return None, None, (), True
             raw = self._get(self.CF_UNICODETEXT)
             png = self._get(self.png_format)
+            drop = self._get(self.CF_HDROP)
             dib = self._get(self.CF_DIB) if png is None and self.pil else None
         finally:
             self.user32.CloseClipboard()
@@ -105,7 +120,7 @@ class WindowsClipboard(PolledClipboard):
             png = png[: end + 8] if end >= 0 else png
         elif dib:
             png = self._dib_to_png(dib)
-        return text, png, secret
+        return text, png, parse_hdrop(drop) if drop else (), secret
 
     def _dib_to_png(self, dib):
         Image, BmpImagePlugin = self.pil
@@ -126,19 +141,21 @@ class WindowsClipboard(PolledClipboard):
         image.convert("RGB").save(out, "BMP")
         return out.getvalue()[14:]  # CF_DIB is a BMP without its file header
 
-    def _write(self, text, png):
-        if text is None and not png:
+    def _write(self, text, png, files=()):
+        if text is None and not png and not files:
             return
         # A locked desktop refuses OpenClipboard. Do not decode a bitmap
         # or allocate any handles for a retry that cannot succeed.
         self._open()
         try:
-            self._write_open(text, png)
+            self._write_open(text, png, files)
         finally:
             self.user32.CloseClipboard()
 
-    def _write_open(self, text, png):
+    def _write_open(self, text, png, files):
         items = []
+        if files:
+            items.append((self.CF_HDROP, build_hdrop(files)))
         if text is not None:
             items.append(
                 (

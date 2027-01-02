@@ -24,6 +24,8 @@ class GtkClipboard:
     each login.
     """
 
+    supports_files = False  # the hub sends this node text and images only
+
     def __init__(self):
         self.lock = threading.Lock()
         self.proc = None
@@ -57,7 +59,9 @@ class GtkClipboard:
             for line in proc.stdout:
                 try:
                     item = json.loads(line)
-                    on_copy(item.get("text"), base64.b64decode(item["image"]) if item.get("image") else None)
+                    on_copy(
+                        item.get("text"), base64.b64decode(item["image"]) if item.get("image") else None, ()
+                    )
                 except (ValueError, KeyError):
                     pass
                 finally:
@@ -67,7 +71,7 @@ class GtkClipboard:
             log.warning("clipboard helper exited (%s); restarting in %ds", proc.returncode, delay)
             time.sleep(delay)
 
-    def set(self, text, png):
+    def set(self, text, png, files=()):
         item = {"text": text, "image": base64.b64encode(png).decode("ascii") if png else None}
         with self.lock:
             if self.proc is None or self.proc.poll() is not None:

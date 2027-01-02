@@ -37,6 +37,6 @@ kvmfollow node
 
 - **화면 전환** · Mac 한 대에만 [모니터 설정](README.md#optional-features)을 추가합니다. `m1ddc display list detailed`에서 일련번호를 확인하고 입력 코드를 채널별로 지정합니다. 생략한 채널에서는 입력을 유지합니다.
 - **화면 깨우기** · macOS, Windows, GNOME에서 동작합니다. 화면 잠금은 유지되고 시스템 전체가 잠든 경우에는 별도 하드웨어 지원이 필요합니다. 끄려면 `wake_display`를 `false`로 설정합니다.
-- **클립보드** · 기본값은 꺼짐입니다. 공유할 컴퓨터에서만 `clipboard`를 `true`로 설정합니다. 민감한 내용도 전달될 수 있습니다. 연결이 끊긴 사이 복사한 내용은 다시 전송되지 않습니다.
+- **클립보드** · 기본값은 꺼짐입니다. 공유할 컴퓨터에서만 `clipboard`를 `true`로 설정합니다. 민감한 내용도 전달될 수 있습니다. 연결이 끊긴 사이 복사한 내용은 다시 전송되지 않습니다. macOS와 Windows에서는 Finder나 탐색기에서 복사한 파일도 내용째 공유합니다(최대 100개, 합계 16MB, 폴더 제외). 받은 파일은 `~/.cache/kvmfollow/files`에 최근 두 묶음만 보관합니다. 파일 공유는 허브와 양쪽 노드를 모두 업데이트해야 동작합니다.
 
 Linux에서는 해당 hidraw 장치에 대한 읽기·쓰기 권한이 필요합니다. 클립보드 공유에는 GTK 3과 PyGObject가 필요하고 GNOME Wayland에서는 XWayland 브리지를 사용합니다. 기존 단일 파일 설치를 사용 중이라면 [이전 안내](CONTRIBUTING.md#migration)를 확인하세요.

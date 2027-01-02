@@ -17,9 +17,10 @@ RECONNECT_MAX = 5
 class HubLink:
     """Node-side connection to the hub, reconnecting forever."""
 
-    def __init__(self, address, token, node, on_follow, on_clip, on_connect=None):
+    def __init__(self, address, token, node, on_follow, on_clip, on_connect=None, files=False):
         self.address, self.token, self.node = address, token, node
         self.on_follow, self.on_clip, self.on_connect = on_follow, on_clip, on_connect
+        self.files = files  # whether on_clip can take copied files
         self.copies = queue.Queue(maxsize=1)
         self.conn = None
         self.lock = threading.Lock()
@@ -92,6 +93,7 @@ class HubLink:
                                 "node": self.node,
                                 "token": self.token,
                                 "clipboard": self.on_clip is not None,
+                                "files": self.files,
                             }
                         )
                         + "\n"

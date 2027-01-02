@@ -7,6 +7,7 @@ import time
 
 from .clipboard import make_clipboard
 from .clipboard.base import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, describe_clip
+from .clipboard.files import MAX_FILES_BYTES, pack_files, unpack_files
 from .devices import ReceiverBackend, make_backend
 from .follow import Follower, wake_display
 from .hidpp import HidppError
@@ -61,8 +62,18 @@ def run_node(cfg):
         except Exception as error:
             log.warning("clipboard sharing unavailable: %s", error)
 
-    def local_copy(text, png):
+    def local_copy(text, png, files=()):
         item = {"type": "clip"}
+        if files:
+            try:
+                item["files"] = pack_files(files)
+            except (OSError, ValueError) as error:
+                log.warning("copied files not shared: %s", getattr(error, "strerror", None) or error)
+            else:
+                text = None  # just the file names
+                size = sum(len(entry["data"]) for entry in item["files"]) * 3 // 4
+                if png and size + len(png) > MAX_FILES_BYTES:
+                    png = None  # both would not fit in one message
         if text is not None:
             if len(text.encode("utf-8")) > MAX_CLIP_BYTES:
                 log.info("clipboard text of %d chars is too large to share", len(text))
@@ -81,7 +92,9 @@ def run_node(cfg):
     def remote_copy(item, origin):
         try:
             applied = clipboard.set(
-                item.get("text"), base64.b64decode(item["image"]) if item.get("image") else None
+                item.get("text"),
+                base64.b64decode(item["image"]) if item.get("image") else None,
+                unpack_files(item["files"]) if item.get("files") else (),
             )
         except Exception as error:  # a bad image must not take the link thread down
             log.warning("could not set clipboard from %s: %s", origin, error)
@@ -122,7 +135,13 @@ def run_node(cfg):
     if isinstance(backend, ReceiverBackend):
         backend.on_mouse_arrived = follower.mouse_arrived
     link = HubLink(
-        cfg["hub"], cfg["token"], cfg["node"], follow, remote_copy if clipboard else None, announce_keyboard
+        cfg["hub"],
+        cfg["token"],
+        cfg["node"],
+        follow,
+        remote_copy if clipboard else None,
+        announce_keyboard,
+        files=bool(clipboard and clipboard.supports_files),
     )
     threading.Thread(target=link.run, daemon=True).start()
     if clipboard:

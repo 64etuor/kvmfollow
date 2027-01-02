@@ -2,8 +2,10 @@
 
 import hashlib
 import logging
+import os
 import threading
 import time
+import unicodedata
 
 log = logging.getLogger(__name__)
 
@@ -15,7 +17,19 @@ CLIP_POLL = 0.4  # seconds between clipboard change checks (macOS / Windows)
 HELD_RETRY = 3  # seconds between attempts to place a clipboard item the OS refused
 
 
-def clip_fingerprint(text, png):
+def file_key(path):
+    try:
+        info = os.stat(path)
+        version = info.st_size, info.st_mtime_ns  # an edited file is worth sharing again
+    except OSError:
+        version = None
+    return unicodedata.normalize("NFC", path), version
+
+
+def clip_fingerprint(text, png, files=()):
+    if files:
+        # The OS may add a name or icon to copied files, so only the files count.
+        return tuple(file_key(path) for path in files)
     return (
         hashlib.sha256(text.encode("utf-8")).digest() if text is not None else None,
         hashlib.sha256(png).digest() if png else None,
@@ -29,6 +43,9 @@ def describe_clip(item):
     if item.get("image"):
         size = len(item["image"]) * 3 // 4  # base64 -> bytes, near enough for a log line
         parts.append("image %d KB" % (size // 1024) if size >= 1024 else "image %d bytes" % size)
+    if item.get("files"):
+        size = sum(len(entry["data"]) for entry in item["files"]) * 3 // 4
+        parts.append("%d file(s), %d KB" % (len(item["files"]), (size + 1023) // 1024))
     return ", ".join(parts) or "empty"
 
 
@@ -37,10 +54,12 @@ class PolledClipboard:
 
     `last` fingerprints the item most recently seen or written here, so an item
     written from the network is not echoed back as a local copy. Subclasses
-    provide `_change_count()`, `_read() -> (text, png, secret)` and
-    `_write(text, png)`; reading back what `_write` stored must return the same
-    text and PNG bytes.
+    provide `_change_count()`, `_read() -> (text, png, files, secret)` and
+    `_write(text, png, files)`; reading back what `_write` stored must return the
+    same file paths, or without files the same text and PNG bytes.
     """
+
+    supports_files = True
 
     def __init__(self):
         self.lock = threading.Lock()
@@ -48,23 +67,23 @@ class PolledClipboard:
         self.held = None  # newest item the clipboard would not take yet
 
     def _changed_item(self):
-        text, png, secret = self._read()
+        text, png, files, secret = self._read()
         if secret:
             log.info("clipboard holds a password-manager secret; not shared")
             return None
-        if text is None and png is None:
+        if text is None and png is None and not files:
             return None
-        fingerprint = clip_fingerprint(text, png)
+        fingerprint = clip_fingerprint(text, png, files)
         if fingerprint == self.last:
             return None
         self.last = fingerprint
-        return text, png
+        return text, png, files
 
     def watch(self, on_copy):
         with self.lock:
             count = self._change_count()
             try:
-                self.last = clip_fingerprint(*self._read()[:2])
+                self.last = clip_fingerprint(*self._read()[:3])
             except Exception as error:
                 log.warning("clipboard read failed: %s", error)
         attempted = 0.0
@@ -98,14 +117,14 @@ class PolledClipboard:
                 on_copy(*item)
                 del item
 
-    def set(self, text, png):
+    def set(self, text, png, files=()):
         """Write the item. False means the clipboard refused it and it is held for later."""
         with self.lock:
-            self.last = clip_fingerprint(text, png)
+            self.last = clip_fingerprint(text, png, files)
             try:
-                self._write(text, png)
+                self._write(text, png, files)
             except OSError as error:
-                self.held = (text, png)
+                self.held = (text, png, files)
                 log.info("clipboard unavailable (%s); holding the item", error)
                 return False
             self.held = None
