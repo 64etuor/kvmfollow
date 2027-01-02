@@ -102,7 +102,8 @@ class FileTests(unittest.TestCase):
         paths = [str(self.source), str(other)]
         for png in (None, b"not decoded"):
             clipboard.set(None, png, paths)
-            _, image, found, _ = clipboard._read()
+            text, image, found, _ = clipboard._read()
+            self.assertEqual(text, "\n".join(paths))
             self.assertEqual([unicodedata.normalize("NFC", path) for path in found], paths)
             self.assertEqual(image, png)
             self.assertIsNone(clipboard._changed_item())

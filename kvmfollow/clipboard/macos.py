@@ -142,6 +142,9 @@ class MacClipboard(PolledClipboard):
             self._pooled(lambda board: self._send(self.c.c_long, board, b"clearContents"))
 
     def _write(self, text, png, files=()):
+        if files and text is None:
+            text = "\n".join(files)  # for terminals and text fields, which ignore files
+
         def put(board, nsdata, kind):
             self._send(
                 self.c.c_bool,
