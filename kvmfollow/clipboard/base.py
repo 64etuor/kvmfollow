@@ -14,6 +14,7 @@ MAX_IMAGE_BYTES = 16_000_000  # larger clipboard images (as PNG) are not shared
 CLIP_POLL = 0.4  # seconds between clipboard change checks (macOS / Windows)
 
 
+SAME_COPY = 2  # seconds in which identical changes count as one copy
 HELD_RETRY = 3  # seconds between attempts to place a clipboard item the OS refused
 
 
@@ -53,7 +54,8 @@ class PolledClipboard:
     """Change tracking shared by the macOS and Windows clipboards.
 
     `last` fingerprints the item most recently seen or written here, so an item
-    written from the network is not echoed back as a local copy. Subclasses
+    written from the network is not echoed back as a local copy. Copying the same
+    local item again does share it again: peers may have dropped it. Subclasses
     provide `_change_count()`, `_read() -> (text, png, files, secret)` and
     `_write(text, png, files)`; reading back what `_write` stored must return the
     same file paths, or without files the same text and PNG bytes. `_clear(count)`
@@ -65,6 +67,8 @@ class PolledClipboard:
     def __init__(self):
         self.lock = threading.Lock()
         self.last = None
+        self.received = False  # whether `last` came from the network
+        self.seen = float("-inf")  # when `last` was last found on the clipboard
         self.held = None  # newest item the clipboard would not take yet
         self.ttl = 0  # seconds to keep a received image or files; 0 keeps them
         self.expires = None  # when to clear the item on the clipboard, in wall-clock time
@@ -80,9 +84,12 @@ class PolledClipboard:
             return None
         if text is None and png is None and not files:
             return None
-        if fingerprint == self.last:
+        seen, self.seen = self.seen, time.monotonic()
+        # One copy can change the clipboard more than once, for example when
+        # Explorer renders a format only as it is read.
+        if fingerprint == self.last and (self.received or self.seen - seen < SAME_COPY):
             return None
-        self.last = fingerprint
+        self.last, self.received = fingerprint, False
         return text, png, files
 
     def _drop_expired(self, count):
@@ -158,6 +165,7 @@ class PolledClipboard:
             self.last = previous
             raise
         self.expires = expires
+        self.received = True
         self.held = self.held_expires = None
 
     def set(self, text, png, files=()):

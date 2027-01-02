@@ -213,6 +213,28 @@ class ExpiryTests(unittest.TestCase):
         self.watch(clipboard, [lambda: clipboard.set(None, b"png"), copy_unreadable, expire])
         self.assertEqual(clipboard.item[0], "local")
 
+    def test_watch_shares_a_repeated_copy_once_each(self):
+        clipboard = self.Fake()
+        clipboard.item = (None, None, ("same.csv",))  # already there when the node starts
+        now = [100.0]
+
+        def copy(seconds):
+            now[0] += seconds
+            clipboard._write(None, None, ("same.csv",))
+
+        steps = [lambda: copy(0), lambda: copy(0.4), lambda: copy(60), lambda: None]
+        with patch("kvmfollow.clipboard.base.time.monotonic", lambda: now[0]):
+            copies = self.watch(clipboard, steps)
+        self.assertEqual(len(copies), 2)
+
+        def rewrite():  # a clipboard manager storing the received item again
+            now[0] += 60
+            clipboard._write(None, b"png", ())
+
+        with patch("kvmfollow.clipboard.base.time.monotonic", lambda: now[0]):
+            copies = self.watch(clipboard, [lambda: clipboard.set(None, b"png"), rewrite, lambda: None])
+        self.assertEqual(copies, [])
+
     def test_watch_retries_a_busy_clipboard(self):
         clipboard = self.Fake()
         reads = [OSError("busy"), None]
