@@ -141,6 +141,15 @@ class WindowsClipboard(PolledClipboard):
         image.convert("RGB").save(out, "BMP")
         return out.getvalue()[14:]  # CF_DIB is a BMP without its file header
 
+    def _clear(self, count):
+        self._open()
+        try:
+            # Checked while open, when no other application can change it.
+            if self._change_count() == count and not self.user32.EmptyClipboard():
+                raise OSError("EmptyClipboard failed")
+        finally:
+            self.user32.CloseClipboard()
+
     def _write(self, text, png, files=()):
         if text is None and not png and not files:
             return

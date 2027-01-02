@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 
@@ -46,12 +47,31 @@ def safe_name(name):
     return name
 
 
+def drop_old_files(max_age, root=None):
+    """Delete received batches older than `max_age` seconds, including from earlier runs."""
+    try:
+        batches = [path for path in Path(root or RECEIVED).expanduser().iterdir() if path.is_dir()]
+    except OSError:
+        return
+    for batch in batches:
+        try:
+            expired = time.time() - batch.stat().st_mtime > max_age
+        except OSError:
+            continue
+        if expired:
+            shutil.rmtree(batch, ignore_errors=True)
+
+
 def unpack_files(entries, root=None):
     """Store received files in a private directory and return their paths.
 
     The clipboard refers to these paths until something else is copied. Keep the
     previous batch too, since a paste of it may still be running.
     """
+    if len(entries) > MAX_FILES:
+        raise ValueError("more than %d files" % MAX_FILES)
+    if sum(len(entry["data"]) * 3 // 4 - 2 for entry in entries) > MAX_FILES_BYTES:
+        raise ValueError("files are too large")
     root = Path(root or RECEIVED).expanduser()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     batches = sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime_ns)

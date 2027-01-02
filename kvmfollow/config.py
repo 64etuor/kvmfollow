@@ -42,6 +42,9 @@ def validate(cfg, role):
     for key in ("clipboard", "wake_display"):
         if key in cfg and not isinstance(cfg[key], bool):
             raise ValueError(f"{key} must be true or false")
+    minutes = cfg.get("clipboard_expire_minutes", 0)
+    if type(minutes) not in (int, float) or not 0 <= minutes <= 10080:
+        raise ValueError("clipboard_expire_minutes must be a number from 0 to 10080")
     if "monitor" in cfg:
         monitor = cfg["monitor"]
         if not isinstance(monitor, dict):

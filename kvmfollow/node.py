@@ -7,13 +7,15 @@ import time
 
 from .clipboard import make_clipboard
 from .clipboard.base import MAX_CLIP_BYTES, MAX_IMAGE_BYTES, describe_clip
-from .clipboard.files import MAX_FILES_BYTES, pack_files, unpack_files
+from .clipboard.files import MAX_FILES_BYTES, drop_old_files, pack_files, unpack_files
 from .devices import ReceiverBackend, make_backend
 from .follow import Follower, wake_display
 from .hidpp import HidppError
 from .network import HubLink
 
 log = logging.getLogger(__name__)
+EXPIRE_MINUTES = 10  # default life of a received image or files
+FILE_GRACE = 60  # seconds files outlive their clipboard entry, for a paste still running
 
 
 def run_node(cfg):
@@ -56,9 +58,11 @@ def run_node(cfg):
             follower.select(target)
 
     clipboard = None
+    ttl = cfg.get("clipboard_expire_minutes", EXPIRE_MINUTES) * 60
     if cfg.get("clipboard", False):
         try:
             clipboard = make_clipboard()
+            clipboard.ttl = ttl
         except Exception as error:
             log.warning("clipboard sharing unavailable: %s", error)
 
@@ -88,6 +92,11 @@ def run_node(cfg):
             return
         log.info("clipboard copied here (%s); sharing", describe_clip(item))
         link.send(item)
+
+    def expire_files():
+        while True:
+            drop_old_files(ttl + FILE_GRACE)
+            time.sleep(30)
 
     def remote_copy(item, origin):
         try:
@@ -146,6 +155,8 @@ def run_node(cfg):
     threading.Thread(target=link.run, daemon=True).start()
     if clipboard:
         threading.Thread(target=clipboard.watch, args=(local_copy,), daemon=True).start()
+        if ttl and clipboard.supports_files:
+            threading.Thread(target=expire_files, daemon=True).start()
     log.info(
         "node %s on ch%d using %s, clipboard %s",
         cfg["node"],

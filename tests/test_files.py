@@ -4,6 +4,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from pathlib import Path
@@ -38,6 +39,14 @@ class FileTests(unittest.TestCase):
             files.pack_files([str(self.source), str(self.root)])
         with patch.object(files, "MAX_FILES_BYTES", 5), self.assertRaisesRegex(ValueError, "larger"):
             files.pack_files([str(self.source)])
+
+    def test_receiver_enforces_limits_before_writing(self):
+        entry = {"name": "a", "data": "YWFhYWFhYWFh"}
+        with self.assertRaises(ValueError):
+            files.unpack_files([entry] * 101, self.root / "in")
+        with patch.object(files, "MAX_FILES_BYTES", 5), self.assertRaises(ValueError):
+            files.unpack_files([entry], self.root / "in")
+        self.assertFalse((self.root / "in").exists())
 
     def test_hostile_names_stay_inside_the_batch(self):
         names = ["../../evil", "..\\evil", "/etc/passwd", "..", "", "C:x", "NUL.csv", "a.csv", "A.csv"]
@@ -97,8 +106,151 @@ class FileTests(unittest.TestCase):
             self.assertEqual([unicodedata.normalize("NFC", path) for path in found], paths)
             self.assertEqual(image, png)
             self.assertIsNone(clipboard._changed_item())
+        count = clipboard._change_count()
+        clipboard._clear(count - 1)  # something newer was copied
+        self.assertEqual(len(clipboard._read()[2]), 2)
+        clipboard._clear(count)
+        self.assertEqual(clipboard._read(), (None, None, [], False))
         clipboard.set("text", None)
         self.assertEqual(clipboard._read(), ("text", None, [], False))
+
+
+class ExpiryTests(unittest.TestCase):
+    class Fake(PolledClipboard):
+        def __init__(self):
+            super().__init__()
+            self.ttl, self.count, self.item, self.locked = 60, 0, (None, None, ()), False
+
+        def _change_count(self):
+            return self.count
+
+        def _read(self):
+            return (*self.item, False)
+
+        def _write(self, *item):
+            if self.locked:
+                raise OSError("locked")
+            self.count, self.item = self.count + 1, item
+
+        def _clear(self, count):
+            if self.count == count:
+                self._write(None, None, ())
+
+    def expire(self, clipboard, after=61):
+        with patch("kvmfollow.clipboard.base.time.time", return_value=time.time() + after):
+            clipboard._drop_expired(clipboard.count)
+
+    def test_received_image_expires_but_text_and_local_copies_stay(self):
+        clipboard = self.Fake()
+        clipboard.set(None, b"png")
+        clipboard._drop_expired(clipboard.count)
+        self.assertEqual(clipboard.item[1], b"png")
+        self.assertIsNone(clipboard._changed_item())  # the watcher sees our own write
+        self.expire(clipboard)
+        self.assertEqual(clipboard.item, (None, None, ()))
+
+        clipboard.set("text", None)
+        self.expire(clipboard)
+        self.assertEqual(clipboard.item[0], "text")
+
+        clipboard.set(None, b"png")
+        clipboard._write(None, b"local", ())
+        self.assertEqual(clipboard._changed_item()[1], b"local")
+        self.expire(clipboard)
+        self.assertEqual(clipboard.item[1], b"local")
+
+    def test_locked_clipboard(self):
+        clipboard = self.Fake()
+        clipboard.set(None, b"png")
+        clipboard.locked = True
+        self.expire(clipboard)
+        self.assertIsNotNone(clipboard.expires)  # retried later
+        self.assertFalse(clipboard.set(None, b"held"))
+        clipboard.locked = False
+        self.expire(clipboard, 120)  # the older item still expires on its own
+        self.assertEqual(clipboard.item, (None, None, ()))
+
+    def test_failed_write_never_expires_local_content(self):
+        clipboard = self.Fake()
+        clipboard.item = (None, b"local", ())
+        with patch.object(clipboard, "_write", side_effect=ValueError("bad image")):
+            with self.assertRaises(ValueError):
+                clipboard.set(None, b"png")
+        self.assertIsNone(clipboard.expires)
+
+    def watch(self, clipboard, steps):
+        """Run the real loop, calling one step per poll and then stopping."""
+        steps = iter(steps)
+        copies = []
+
+        def sleep(_):
+            step = next(steps, None)
+            if step is None:
+                raise KeyboardInterrupt
+            step()
+
+        with patch("kvmfollow.clipboard.base.time.sleep", sleep), self.assertRaises(KeyboardInterrupt):
+            clipboard.watch(lambda *item: copies.append(item))
+        return copies
+
+    def test_watch_drops_held_item_when_expired(self):
+        clipboard = self.Fake()
+        clipboard.locked, clipboard.ttl = True, -1
+        copies = self.watch(clipboard, [lambda: clipboard.set(None, b"held"), lambda: None])
+        self.assertIsNone(clipboard.held)
+        self.assertEqual(copies, [])
+
+    def test_watch_keeps_local_copy_it_could_not_read(self):
+        clipboard = self.Fake()
+
+        def copy_unreadable():
+            clipboard._write("local", None, ())
+            clipboard._read = lambda: 1 / 0
+
+        def expire():
+            self.expire(clipboard)
+
+        self.watch(clipboard, [lambda: clipboard.set(None, b"png"), copy_unreadable, expire])
+        self.assertEqual(clipboard.item[0], "local")
+
+    def test_watch_retries_a_busy_clipboard(self):
+        clipboard = self.Fake()
+        reads = [OSError("busy"), None]
+        read = clipboard._read
+
+        def flaky():
+            error = reads.pop(0) if reads else None
+            if error:
+                raise error
+            return read()
+
+        def copy():
+            clipboard._write("local", None, ())
+            clipboard._read = flaky
+
+        self.assertEqual(self.watch(clipboard, [copy, lambda: None]), [("local", None, ())])
+
+    def test_watch_applies_held_item_without_echo(self):
+        clipboard = self.Fake()
+        clipboard.locked = True
+
+        def unlock():
+            clipboard.locked = False
+
+        with patch("kvmfollow.clipboard.base.HELD_RETRY", 0):
+            copies = self.watch(clipboard, [lambda: clipboard.set(None, b"held"), unlock, lambda: None])
+        self.assertEqual((clipboard.item[1], clipboard.held, copies), (b"held", None, []))
+        self.assertIsNotNone(clipboard.expires)
+
+    def test_old_batches_are_deleted(self):
+        with tempfile.TemporaryDirectory() as root:
+            old, new = Path(root, "old"), Path(root, "new")
+            old.mkdir()
+            new.mkdir()
+            os.utime(old, (1, 1))
+            files.drop_old_files(60, root)
+            self.assertEqual([path.name for path in Path(root).iterdir()], ["new"])
+            files.drop_old_files(60, Path(root, "missing"))
 
 
 class FileRelayTests(unittest.TestCase):

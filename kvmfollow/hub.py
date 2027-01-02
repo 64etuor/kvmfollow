@@ -9,6 +9,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from .clipboard.base import describe_clip
+from .clipboard.files import MAX_FILES
 
 log = logging.getLogger(__name__)
 PING_INTERVAL = 20
@@ -129,6 +130,7 @@ class Hub:
             files = message.get("files")
             if files is not None and not (
                 isinstance(files, list)
+                and len(files) <= MAX_FILES
                 and all(
                     isinstance(entry, dict)
                     and isinstance(entry.get("name"), str)

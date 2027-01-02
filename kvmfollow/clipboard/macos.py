@@ -137,6 +137,10 @@ class MacClipboard(PolledClipboard):
 
         return self._pooled(read)
 
+    def _clear(self, count):
+        if self._change_count() == count:
+            self._pooled(lambda board: self._send(self.c.c_long, board, b"clearContents"))
+
     def _write(self, text, png, files=()):
         def put(board, nsdata, kind):
             self._send(

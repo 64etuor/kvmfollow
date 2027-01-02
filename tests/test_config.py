@@ -23,6 +23,8 @@ class ConfigTests(unittest.TestCase):
         for change in (
             {"channel": True},
             {"clipboard": "false"},
+            {"clipboard_expire_minutes": -1},
+            {"clipboard_expire_minutes": True},
             {"mouse_pid": cfg["keyboard_pid"]},
             {"monitor": {"command": "m1ddc", "serial": "example", "inputs": {"2": 300}}},
         ):
